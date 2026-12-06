@@ -57,6 +57,8 @@ cover/
 
 # Django stuff:
 *.log
+log/
+log_backup/
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
@@ -158,10 +160,13 @@ dmypy.json
 *.session
 *.session-journal
 
-# Fila de download (banco local gerado automaticamente)
+# Fila de download e catálogo da biblioteca (bancos locais gerados automaticamente)
 queue.db
 queue.db-shm
 queue.db-wal
+library.db
+library.db-shm
+library.db-wal
 
 # pytype static type analyzer
 .pytype/
