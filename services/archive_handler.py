@@ -10,6 +10,7 @@ import tarfile
 from typing import Any, Optional
 import zipfile
 
+from config.settings import TEMP_DIR
 from utils.telegram_helpers import safe_edit
 
 logger = logging.getLogger("ZumbiBot")
@@ -64,8 +65,7 @@ def get_group_id(chat_id: int, base_name: str) -> str:
 
 def get_temp_group_dir(group_id: str) -> str:
     """Retorna o caminho da pasta temporária para as partes de um grupo."""
-    temp_root = os.getenv("TEMP") or "/tmp"
-    return os.path.join(temp_root, f"telegram_group_{group_id}")
+    return os.path.join(TEMP_DIR, f"telegram_group_{group_id}")
 
 
 def _find_files_by_exts(directory: str, exts: set[str]) -> list[str]:
@@ -132,6 +132,13 @@ class ArchiveExtractor(ABC):
 class RarExtractor(ArchiveExtractor):
     """Extrator RAR (RAR4/RAR5/multi-volume) via unrar2-cffi (sem binário no SO)."""
 
+    # Constantes do SDK oficial UnRAR (dll.hpp)
+    _UCM_CHANGEVOLUME = 0
+    _UCM_NEEDPASSWORD = 2
+    _UCM_CHANGEVOLUMEW = 3
+    _UCM_NEEDPASSWORDW = 4
+    _RAR_VOL_ASK = 0
+
     @staticmethod
     def _find_first_rar(parts_dir: str) -> Optional[str]:
         files = sorted(os.listdir(parts_dir))
@@ -143,9 +150,44 @@ class RarExtractor(ArchiveExtractor):
                 return os.path.join(parts_dir, f)
         return None
 
+    def _extract_member(self, header: Any, target_path: str, fname: str, ul: Any, unrar_rarfile: Any) -> None:
+        os.makedirs(os.path.dirname(target_path), exist_ok=True)
+        missing_volume = False
+        needs_password = False
+
+        with open(target_path, "wb", buffering=COPY_BUFFER_BYTES) as dst:
+            def _callback(msg, p1, p2):
+                nonlocal missing_volume, needs_password
+                if msg == ul.UCM_PROCESSDATA:
+                    chunk = ul.ffi.buffer(ul.ffi.cast("char *", p1), p2)
+                    dst.write(bytes(chunk))
+                    return 1
+                if msg in (self._UCM_CHANGEVOLUME, self._UCM_CHANGEVOLUMEW) and p2 == self._RAR_VOL_ASK:
+                    missing_volume = True
+                    return -1
+                if msg in (self._UCM_NEEDPASSWORD, self._UCM_NEEDPASSWORDW):
+                    needs_password = True
+                    return -1
+                return 1
+
+            user_data = ul.ffi.new_handle(_callback)
+            ul.RARSetCallbackPtr(header.handle, ul.PyUNRARCALLBACKStub, user_data)
+            try:
+                result = ul.RARProcessFileW(header.handle, ul.C_RAR_TEST, ul.ffi.NULL, ul.ffi.NULL)
+            finally:
+                ul.RARSetCallbackPtr(header.handle, ul.ffi.NULL, ul.ffi.NULL)
+
+        if needs_password:
+            raise ExtractionError("Archive RAR protegido por senha — não suportado.")
+        if missing_volume:
+            raise IncompleteArchiveError(f"Volume seguinte ausente ao extrair '{fname}'.")
+        if result != ul.C_ERAR_SUCCESS:
+            raise unrar_rarfile.BadRarFile(result, f"Erro UnRAR código {result} em '{fname}'")
+
     async def extract(self, parts_dir: str, extract_dir: str, status_msg: Any = None) -> None:
         try:
             from unrar.cffi import rarfile as unrar_rarfile
+            from unrar.cffi import unrarlib as ul
         except ImportError as exc:
             raise ExtractionError("unrar2-cffi não instalado. Execute: pip install unrar2-cffi") from exc
 
@@ -156,14 +198,6 @@ class RarExtractor(ArchiveExtractor):
         await safe_edit(status_msg, "📦 Extraindo RAR...")
 
         def _do_extract():
-            from unrar.cffi import unrarlib as ul
-
-            UCM_CHANGEVOLUME = 0
-            UCM_NEEDPASSWORD = 2
-            UCM_CHANGEVOLUMEW = 3
-            UCM_NEEDPASSWORDW = 4
-            RAR_VOL_ASK = 0
-
             try:
                 with unrar_rarfile.RarArchive.open_for_processing(first) as archive:
                     for header in archive.iterate_headers():
@@ -174,46 +208,8 @@ class RarExtractor(ArchiveExtractor):
                         if not fname or fname.endswith(("/", "\\")):
                             header.skip()
                             continue
-
                         target_path = _validate_member_path(extract_dir, fname)
-                        os.makedirs(os.path.dirname(target_path), exist_ok=True)
-                        missing_volume = False
-                        needs_password = False
-
-                        with open(target_path, "wb", buffering=COPY_BUFFER_BYTES) as dst:
-                            def _callback(msg, p1, p2):
-                                nonlocal missing_volume, needs_password
-                                if msg == ul.UCM_PROCESSDATA:
-                                    chunk = ul.ffi.buffer(ul.ffi.cast("char *", p1), p2)
-                                    dst.write(bytes(chunk))
-                                    return 1
-                                if msg in (UCM_CHANGEVOLUME, UCM_CHANGEVOLUMEW) and p2 == RAR_VOL_ASK:
-                                    missing_volume = True
-                                    return -1
-                                if msg in (UCM_NEEDPASSWORD, UCM_NEEDPASSWORDW):
-                                    needs_password = True
-                                    return -1
-                                return 1
-
-                            user_data = ul.ffi.new_handle(_callback)
-                            ul.RARSetCallbackPtr(header.handle, ul.PyUNRARCALLBACKStub, user_data)
-                            try:
-                                result = ul.RARProcessFileW(
-                                    header.handle, ul.C_RAR_TEST, ul.ffi.NULL, ul.ffi.NULL
-                                )
-                            finally:
-                                ul.RARSetCallbackPtr(header.handle, ul.ffi.NULL, ul.ffi.NULL)
-
-                        if needs_password:
-                            raise ExtractionError("Archive RAR protegido por senha — não suportado.")
-                        if missing_volume:
-                            raise IncompleteArchiveError(
-                                f"Volume seguinte ausente ao extrair '{fname}'."
-                            )
-                        if result != ul.C_ERAR_SUCCESS:
-                            raise unrar_rarfile.BadRarFile(
-                                result, f"Erro UnRAR código {result} em '{fname}'"
-                            )
+                        self._extract_member(header, target_path, fname, ul, unrar_rarfile)
             except (IncompleteArchiveError, ExtractionError):
                 raise
             except (unrar_rarfile.BadRarFile, unrar_rarfile.RarFileError, RuntimeError, OSError) as e:

@@ -1,4 +1,3 @@
-from contextlib import contextmanager
 import logging
 import os
 import re
@@ -8,6 +7,8 @@ from typing import Callable, Optional
 from rapidfuzz import fuzz
 
 from config.settings import DOWNLOAD_DIR, LIBRARY_DB_PATH, LIBRARY_DIRS
+from services.sqlite_base import BaseSQLiteRepository
+from utils.path_tools import find_matching_root
 from utils.text_tools import extract_season_episode, normalize_title
 
 logger = logging.getLogger("ZumbiBot")
@@ -24,28 +25,11 @@ def _canonical_media_type(raw_type: Optional[str]) -> str:
     return "other"
 
 
-class LibraryRepository:
+class LibraryRepository(BaseSQLiteRepository):
     """Repositório SQLite para o catálogo de mídia (filmes, séries e arquivos)."""
 
     def __init__(self, db_path_provider: Callable[[], str]):
-        self._get_db_path = db_path_provider
-
-    @contextmanager
-    def _connection(self):
-        conn = sqlite3.connect(self._get_db_path(), timeout=15)
-        conn.row_factory = sqlite3.Row
-        try:
-            conn.execute("PRAGMA foreign_keys=ON")
-            with conn:
-                yield conn
-        finally:
-            conn.close()
-
-    @contextmanager
-    def batch_session(self):
-        """Mantém uma única conexão/transação SQLite para operações em lote (ex: scan)."""
-        with self._connection() as conn:
-            yield conn
+        super().__init__(db_path_provider, timeout=15, use_row_factory=True, foreign_keys=True)
 
     def get_existing_file_paths(
         self,
@@ -441,15 +425,7 @@ class LibraryRepository:
 
     @staticmethod
     def _resolve_root_dir(folder_path: str, roots: tuple[str, ...]) -> str:
-        norm_folder = os.path.normcase(os.path.abspath(folder_path))
-        for root in sorted(roots, key=len, reverse=True):
-            norm_root = os.path.normpath(root)
-            try:
-                if os.path.commonpath([norm_folder, os.path.normcase(os.path.abspath(norm_root))]) == os.path.normcase(os.path.abspath(norm_root)):
-                    return norm_root
-            except ValueError:
-                continue
-        return os.path.normpath(DOWNLOAD_DIR)
+        return find_matching_root(folder_path, roots) or os.path.normpath(DOWNLOAD_DIR)
 
     def get_stats(self) -> dict[str, int]:
         with self._connection() as conn:

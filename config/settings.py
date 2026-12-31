@@ -19,6 +19,7 @@ class Settings:
     library_dirs: tuple[str, ...]
     library_db_path: str
     min_free_disk_gb: int
+    temp_dir: str
     enable_tmdb: bool
     tmdb_api_key: str
     workers: int
@@ -67,6 +68,7 @@ def _load_settings() -> Settings:
         library_dirs=library_dirs,
         library_db_path=os.getenv("LIBRARY_DB_PATH", "library.db"),
         min_free_disk_gb=int(os.getenv("MIN_FREE_DISK_GB", "5")),
+        temp_dir=os.getenv("TEMP") or "/tmp",
         enable_tmdb=os.getenv("ENABLE_TMDB", "True").lower() == "true",
         tmdb_api_key=os.getenv("TMDB_API_KEY", ""),
         workers=int(os.getenv("WORKERS", "4")),
@@ -112,6 +114,7 @@ DOWNLOAD_DIR = settings.download_dir
 LIBRARY_DIRS = settings.library_dirs
 LIBRARY_DB_PATH = settings.library_db_path
 MIN_FREE_DISK_GB = settings.min_free_disk_gb
+TEMP_DIR = settings.temp_dir
 ENABLE_TMDB = settings.enable_tmdb
 TMDB_API_KEY = settings.tmdb_api_key
 WORKERS = settings.workers

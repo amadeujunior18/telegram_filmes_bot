@@ -3,7 +3,9 @@ import os
 import shutil
 from typing import Optional
 
-from config.settings import LIBRARY_DIRS, MIN_FREE_DISK_GB
+from config.settings import LIBRARY_DIRS, MIN_FREE_DISK_GB, TEMP_DIR
+from utils.formatters import format_disks_report_entries
+from utils.path_tools import find_matching_root
 
 logger = logging.getLogger("ZumbiBot")
 
@@ -52,22 +54,6 @@ def ensure_temp_space(
         )
 
 
-def _is_within_dir(path: str, root: str) -> bool:
-    try:
-        return os.path.commonpath([os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(root))]) == os.path.normcase(os.path.abspath(root))
-    except ValueError:
-        return False
-
-
-def _find_matching_root(target_dir: str, library_dirs: tuple[str, ...]) -> Optional[str]:
-    # Ordena do caminho mais longo ao mais curto para evitar colisão de prefixo (ex: Midia vs Midia2)
-    for root in sorted(library_dirs, key=len, reverse=True):
-        norm_root = os.path.normpath(root)
-        if _is_within_dir(target_dir, norm_root):
-            return norm_root
-    return None
-
-
 def select_disk_for_path(
     target_dir: str,
     required_bytes: int,
@@ -89,15 +75,13 @@ def select_disk_for_path(
     if current_usage is not None and current_usage.free >= needed:
         return target_dir, False, ""
 
-    # Calcula caminho relativo dentro da raiz original (ex: Filmes/Nome (2025))
-    orig_root = _find_matching_root(target_dir, roots)
+    orig_root = find_matching_root(target_dir, roots)
     rel_subpath = (
         os.path.relpath(target_dir, orig_root)
         if orig_root
         else os.path.basename(os.path.normpath(target_dir))
     )
 
-    # Avalia todos os discos alternativos montados, priorizando maior espaço livre
     candidates: list[tuple[int, str]] = []
     for root in roots:
         norm_root = os.path.normpath(root)
@@ -121,7 +105,6 @@ def select_disk_for_path(
         logger.warning(notice)
         return new_target_dir, True, notice
 
-    # Nenhum disco tem espaço suficiente
     report = format_disks_report(roots, temp_dir=None)
     raise InsufficientDiskSpaceError(
         f"Sem espaço suficiente em nenhum disco para salvar "
@@ -133,34 +116,13 @@ def format_disks_report(
     library_dirs: Optional[tuple[str, ...]] = None,
     temp_dir: Optional[str] = "",
 ) -> str:
-    """Monta relatório legível de espaço livre/usado para Telegram."""
+    """Coleta uso dos discos e delega a formatação para utils/formatters.py."""
     roots = library_dirs if library_dirs is not None else LIBRARY_DIRS
-    lines = ["💾 **Espaço em Disco:**"]
+    resolved_temp = TEMP_DIR if temp_dir == "" else temp_dir
 
-    if temp_dir == "":
-        temp_dir = os.getenv("TEMP") or "/tmp"
-
-    if temp_dir:
-        t_usage = get_disk_usage(temp_dir)
-        if t_usage:
-            pct = (t_usage.used / t_usage.total * 100) if t_usage.total else 0.0
-            lines.append(
-                f"• ⚡ Temp (`{temp_dir}`): **{t_usage.free / GB:.1f} GB livres** "
-                f"({pct:.0f}% usado de {t_usage.total / GB:.0f} GB)"
-            )
-
-    for root in roots:
-        norm_root = os.path.normpath(root)
-        if not os.path.isdir(norm_root):
-            lines.append(f"• ❌ `{norm_root}`: _inacessível_")
-            continue
-        usage = get_disk_usage(norm_root)
-        if usage:
-            pct = (usage.used / usage.total * 100) if usage.total else 0.0
-            icon = "🔴" if pct >= 90 else ("🟡" if pct >= 80 else "🟢")
-            lines.append(
-                f"• {icon} `{norm_root}`: **{usage.free / GB:.1f} GB livres** "
-                f"({pct:.0f}% usado de {usage.total / GB:.0f} GB)"
-            )
-
-    return "\n".join(lines)
+    temp_entry = (resolved_temp, get_disk_usage(resolved_temp)) if resolved_temp else None
+    disk_entries = [
+        (os.path.normpath(root), get_disk_usage(root) if os.path.isdir(os.path.normpath(root)) else None)
+        for root in roots
+    ]
+    return format_disks_report_entries(temp_entry, disk_entries)

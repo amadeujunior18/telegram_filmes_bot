@@ -13,13 +13,13 @@ from config.settings import LIBRARY_DIRS
 from services.archive_handler import VIDEO_EXTS
 from services.library_manager import LibraryRepository, library_repo
 from services.parser import parse_filename
+from utils.formatters import format_scan_live_progress, format_scan_summary
 from utils.telegram_helpers import safe_edit
 from utils.text_tools import extract_season_episode
 
 logger = logging.getLogger("ZumbiBot")
 
 PROGRESS_EDIT_INTERVAL_SEC = 2.0
-MAX_NEW_FILES_IN_MESSAGE = 15
 
 _TMDB_ID_RE = re.compile(r"\{tmdb-(\d+)\}", re.IGNORECASE)
 _YEAR_RE = re.compile(r"\((\d{4})\)")
@@ -61,17 +61,7 @@ class ScanProgress:
         self.started_at = time.monotonic()
 
     def format_live_text(self) -> str:
-        elapsed = time.monotonic() - self.started_at if self.started_at else 0.0
-        lines = [f"🔍 **Escaneando biblioteca...** (`{elapsed:.1f}s`)"]
-        if self.current_root:
-            lines.append(f"📂 Disco: `{self.current_root}`")
-        if self.current_folder:
-            lines.append(f"📁 Pasta: `{self.current_folder}`")
-        lines.append(
-            f"🎬 Filmes: **{self.movies}** | 📺 Séries: **{self.series}** | "
-            f"🎞️ Arquivos: **{self.files}** | 🆕 Novos: **{self.new_files_count}**"
-        )
-        return "\n".join(lines)
+        return format_scan_live_progress(self)
 
 
 @dataclass
@@ -87,47 +77,6 @@ class ScanResult:
     skipped_dirs: list[str] = field(default_factory=list)
     new_files: list[dict] = field(default_factory=list)
     had_existing_data: bool = False
-
-
-def format_scan_summary(
-    result: ScanResult,
-    header: str = "📚 **Scan da Biblioteca Concluído!**",
-) -> str:
-    """Formata o resumo do scan para exibição no Telegram."""
-    lines = [
-        f"{header}\n",
-        f"🎬 Filmes: **{result.movies}**",
-        f"📺 Séries: **{result.series}**",
-    ]
-    if result.others:
-        lines.append(f"📁 Outros: **{result.others}**")
-    lines.append(f"🎞️ Total de arquivos: **{result.files}**")
-    lines.append(f"⏱️ Duração: `{result.duration_sec:.1f}s`")
-
-    if result.new_files:
-        lines.append(f"\n🆕 **Novos encontrados ({len(result.new_files)}):**")
-        for item in result.new_files[:MAX_NEW_FILES_IN_MESSAGE]:
-            icon = {"movie": "🎬", "serie": "📺"}.get(item["media_type"], "📁")
-            if item["media_type"] == "serie":
-                lines.append(f"• {icon} `{item['title']}` — `{item['file_name']}`")
-            else:
-                lines.append(f"• {icon} `{item['title']}`")
-        remaining = len(result.new_files) - MAX_NEW_FILES_IN_MESSAGE
-        if remaining > 0:
-            lines.append(f"_...e mais {remaining} arquivo(s) novo(s)._")
-    else:
-        lines.append("\n✨ _Nenhum arquivo novo encontrado._")
-
-    if result.removed_items or result.removed_files:
-        lines.append(
-            f"\n🧹 Removidos (ausentes no disco): {result.removed_items} pasta(s), "
-            f"{result.removed_files} arquivo(s)"
-        )
-    if result.skipped_dirs:
-        skipped = ", ".join(f"`{d}`" for d in result.skipped_dirs)
-        lines.append(f"⚠️ Diretórios inacessíveis: {skipped}")
-
-    return "\n".join(lines)
 
 
 def _parse_folder_metadata(folder_name: str) -> tuple[str, Optional[str], Optional[int]]:

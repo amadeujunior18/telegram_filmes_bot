@@ -1,9 +1,10 @@
-from contextlib import contextmanager
 from enum import Enum
 import json
 import logging
 import sqlite3
 from typing import Callable, Optional
+
+from services.sqlite_base import BaseSQLiteRepository
 
 logger = logging.getLogger("ZumbiBot")
 
@@ -17,7 +18,7 @@ class QueueStatus(str, Enum):
     FAILED = "failed"
 
 
-class QueueRepository:
+class QueueRepository(BaseSQLiteRepository):
     """Repositório SQLite para a fila persistente de downloads."""
 
     _MIGRATIONS = (
@@ -28,16 +29,7 @@ class QueueRepository:
     )
 
     def __init__(self, db_path_provider: Callable[[], str]):
-        self._get_db_path = db_path_provider
-
-    @contextmanager
-    def _connection(self):
-        conn = sqlite3.connect(self._get_db_path(), timeout=10)
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+        super().__init__(db_path_provider, timeout=10, use_row_factory=False, foreign_keys=False)
 
     def init_db(self) -> None:
         with self._connection() as conn:
