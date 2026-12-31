@@ -21,8 +21,11 @@ COPY_BUFFER_BYTES = 16 * 1024 * 1024
 
 # Padrões (regex, tipo). Testados em ordem; primeiro match ganha.
 _PATTERNS = (
-    # RAR numerado: filme.part01.rar, filme.part002.rar
-    (re.compile(r"^(.+?)\.part\d+\.rar$", re.IGNORECASE), "rar"),
+    # RAR numerado com 'part': filme.part01.rar, filme_part01.rar, filme - part 1.rar
+    (re.compile(r"^(.+?)(?:[._\- ]+part\s*\d+)\.rar$", re.IGNORECASE), "rar"),
+    # RAR numerado sem 'part' (1-3 dígitos para não confundir com anos de 4 dígitos como 2026.rar):
+    # ex: filme.01.rar, filme.02.rar, filme.001.rar
+    (re.compile(r"^(.+?)[._\- ]+\d{1,3}\.rar$", re.IGNORECASE), "rar"),
     # RAR clássico: filme.rar
     (re.compile(r"^(.+?)\.rar$", re.IGNORECASE), "rar"),
     # RAR continuação: filme.r00 ... filme.r99
@@ -142,9 +145,11 @@ class RarExtractor(ArchiveExtractor):
     @staticmethod
     def _find_first_rar(parts_dir: str) -> Optional[str]:
         files = sorted(os.listdir(parts_dir))
+        # Preferência 1: .part01.rar / _part1.rar / .01.rar / .001.rar
         for f in files:
-            if re.search(r"\.part0*1\.rar$", f, re.IGNORECASE):
+            if re.search(r"(?:[._\- ]+part\s*0*1|[._\- ]+0*1)\.rar$", f, re.IGNORECASE):
                 return os.path.join(parts_dir, f)
+        # Fallback: qualquer .rar que não seja continuação .r00
         for f in files:
             if re.search(r"\.rar$", f, re.IGNORECASE) and not re.search(r"\.r\d+$", f, re.IGNORECASE):
                 return os.path.join(parts_dir, f)

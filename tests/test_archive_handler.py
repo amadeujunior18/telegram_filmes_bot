@@ -30,6 +30,11 @@ TEST_CASES = [
     ("filme.part01.rar", True, "rar", "filme"),
     ("filme.part002.rar", True, "rar", "filme"),
     ("The.Movie.2024.part01.rar", True, "rar", "The.Movie.2024"),
+    # RAR numerado sem 'part' (.01.rar / .02.rar)
+    ("Ebenezer.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264.DUAL-BiOMA.01.rar", True, "rar", "Ebenezer.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264.DUAL-BiOMA"),
+    ("Ebenezer.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264.DUAL-BiOMA.02.rar", True, "rar", "Ebenezer.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264.DUAL-BiOMA"),
+    # RAR com ano de 4 dígitos (NÃO deve remover o ano)
+    ("Ebenezer.2026.rar", True, "rar", "Ebenezer.2026"),
     # 7-Zip single e split
     ("filme.7z", True, "7z", "filme"),
     ("filme.7z.001", True, "7z", "filme"),
